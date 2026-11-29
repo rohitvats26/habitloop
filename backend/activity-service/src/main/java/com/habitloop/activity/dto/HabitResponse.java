@@ -12,6 +12,8 @@ public record HabitResponse(
         Frequency frequency,
         Map<String, Object> schedule,
         int targetPerPeriod,
+        int perDay,
+        int todayCount,
         boolean active,
         StreakDto streak,
         LocalDate pausedUntil,

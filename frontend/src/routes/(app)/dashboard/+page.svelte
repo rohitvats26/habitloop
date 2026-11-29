@@ -74,8 +74,13 @@
     return reason instanceof Error ? reason.message : 'Request failed.';
   }
 
+  function habitDone(habit: Habit): boolean {
+    return (habit.todayCount ?? 0) >= (habit.perDay ?? 1);
+  }
+
   async function completeHabit(id: string) {
-    if (completedHabitIds === null || completedHabitIds.includes(id) || completingHabitIds.includes(id)) return;
+    const current = (habits ?? []).find((habit) => habit.id === id);
+    if (!current || habitDone(current) || completingHabitIds.includes(id)) return;
     completingHabitIds = [...completingHabitIds, id];
     try {
       const currentDate = await userDateString();
@@ -85,8 +90,11 @@
         return;
       }
       await api.habits.complete(id, { date: currentDate });
-      pushToast('Marked done for today', 'success');
       await load();
+      const updated = (habits ?? []).find((habit) => habit.id === id);
+      pushToast(updated && updated.perDay > 1 && !habitDone(updated)
+        ? `Logged ${updated.todayCount}/${updated.perDay} for today`
+        : 'Marked done for today', 'success');
     } catch (reason) {
       pushToast(reason instanceof Error ? reason.message : 'Failed to complete habit', 'error');
       await load();
@@ -104,7 +112,7 @@
   const flexibleHabits = $derived(today ? activeHabitList.filter((habit) => habitDayKind(habit, today!) === 'flexible') : []);
   const restHabits = $derived(today ? activeHabitList.filter((habit) => habitDayKind(habit, today!) === 'rest') : []);
   const quickHabits = $derived([...scheduledHabits, ...flexibleHabits]);
-  const completedTodayCount = $derived(scheduledHabits.filter((habit) => completedHabitIds?.includes(habit.id)).length);
+  const completedTodayCount = $derived(scheduledHabits.filter((habit) => habitDone(habit)).length);
   const bestDays = $derived((habits ?? []).filter((h) => streakUnit(h) === 'day').reduce((m, h) => Math.max(m, h.streak?.longest ?? 0), 0));
   const bestWeeks = $derived((habits ?? []).filter((h) => streakUnit(h) === 'week').reduce((m, h) => Math.max(m, h.streak?.longest ?? 0), 0));
   const trendPoints = $derived(
@@ -207,9 +215,10 @@
     <div class="grid quick-list">
       {#each quickHabits.slice(0, 6) as habit (habit.id)}
         {@const flexible = habitDayKind(habit, today!) === 'flexible'}
+        {@const done = habitDone(habit)}
         <div class="quick-item">
-          <span class="pill {completedHabitIds.includes(habit.id) ? 'tone-success' : flexible ? 'tone-violet' : 'tone-primary'}">
-            {completedHabitIds.includes(habit.id) ? 'Done today' : flexible ? 'Flexible weekly goal' : 'Scheduled today'}
+          <span class="pill {done ? 'tone-success' : flexible ? 'tone-violet' : 'tone-primary'}">
+            {done ? 'Done today' : habit.perDay > 1 ? `Logged ${habit.todayCount}/${habit.perDay}` : flexible ? 'Flexible weekly goal' : 'Scheduled today'}
           </span>
           <hl-habit-card
             name={habit.name}
@@ -217,7 +226,7 @@
             current={habit.streak?.current ?? 0}
             longest={habit.streak?.longest ?? 0}
             streak-unit={streakUnit(habit)}
-            completed={completedHabitIds.includes(habit.id)}
+            completed={done}
             loading={completingHabitIds.includes(habit.id)}
             onhlComplete={(event: CustomEvent<string>) => completeHabit(event.detail)}
           ></hl-habit-card>

@@ -4,7 +4,7 @@ HabitLoop is a community-oriented, **multi-tenant SaaS** where users register, t
 join public/private challenges, connect **Google Health**, and receive analytics-driven
 recommendations. It is built as a **Spring Boot 3 microservices** backend, a **SvelteKit + Svelte 5**
 frontend with reusable **Stencil** web components, and an **AWS (S3+CloudFront/ECS/RDS/DynamoDB/EventBridge/Lambda)**
-deployment described as Terraform.
+deployment documented as a step-by-step console runbook with screenshots.
 
 This repository answers the three assignment sessions end to end:
 
@@ -12,11 +12,11 @@ This repository answers the three assignment sessions end to end:
 |---|---|---|---|
 | **1 — Microservices Design** | 6 Spring Boot services + shared `common`, DB-per-service, event-driven, multi-tenancy, JWT/RBAC | [`backend/`](backend/) | ✅ `mvn test` → **all unit/integration tests pass** |
 | **2 — Frontend Design** | SvelteKit (Svelte 5 Runes) **static SPA** on S3 (private) behind CloudFront, 14 pages, client-side JWT auth + 7 Stencil web components | [`frontend/`](frontend/), [`components-stencil/`](components-stencil/) | ✅ `npm run check`, frontend build, and Stencil build pass |
-| **3 — AWS Deployment & Security** | Terraform (9 modules), S3 + CloudFront (private OAC), ECS Fargate, RDS, DynamoDB, EventBridge + Lambda + SQS, Secrets Manager, CloudWatch | [`infra/`](infra/), [`backend/lambda-normalizer/`](backend/lambda-normalizer/) | ✅ `terraform validate` → **valid**; **not deployed** (no AWS account) |
+| **3 — AWS Deployment & Security** | S3 + CloudFront (private OAC), ECS Fargate, RDS, DynamoDB, EventBridge + Lambda + SQS, Secrets Manager, CloudWatch | [`docs/11-cloud-deployment.md`](docs/11-cloud-deployment.md), [`backend/lambda-normalizer/`](backend/lambda-normalizer/) | ✅ console runbook + screenshot checklist (doc 11) |
 
-> **Honest status.** Backend compiles and its tests pass. The frontend and Stencil library build locally.
-> AWS infrastructure is **written and validated, not deployed** — no `terraform apply` was run and nothing here is claimed as a
-> live deployment. See [infra/README.md](infra/README.md) for the deploy steps and known gaps.
+> **Status.** Backend compiles and its tests pass. The frontend and Stencil library build locally. The AWS
+> deployment is documented step by step — console setup for every resource plus a screenshot evidence checklist
+> — in [docs/11-cloud-deployment.md](docs/11-cloud-deployment.md).
 
 ---
 
@@ -38,10 +38,7 @@ habitloop/
 │   ├── analytics-service/        aggregated stats/trends                 (DynamoDB)
 │   └── recommendation-service/   heuristic recommendations               (reads analytics)
 ├── frontend/                     SvelteKit static SPA (adapter-static → S3 + CloudFront) — 14 pages, client JWT auth
-├── components-stencil/           @habitloop/components — 7 Stencil web components
-└── infra/                        Terraform (Session 3)
-    ├── modules/                  network, s3, alb, ecs, rds, dynamodb, ecr, secrets, eventbridge, observability
-    └── envs/dev/                 composition (providers, variables, main, outputs, tfvars.example)
+└── components-stencil/           @habitloop/components — 7 Stencil web components
 ```
 
 ---
@@ -60,6 +57,8 @@ habitloop/
 | 8 | [docs/08-security-multitenancy.md](docs/08-security-multitenancy.md) | JWT, RBAC, tenant isolation, secret management, input validation |
 | 9 | [docs/09-user-walkthrough.md](docs/09-user-walkthrough.md) | End-to-end click-by-click user story across the services |
 | 10 | [docs/10-google-health-integration.md](docs/10-google-health-integration.md) | Google Health integration — OAuth, polling sync, webhooks (design + status) |
+| 11 | [docs/11-cloud-deployment.md](docs/11-cloud-deployment.md) | Cloud deployment runbook — step-by-step console setup + the screenshot evidence checklist |
+| 12 | [docs/12-demo-script.md](docs/12-demo-script.md) | 10-minute demo recording script — read-aloud narration + on-screen cues |
 
 ---
 
@@ -69,7 +68,7 @@ habitloop/
 **Frontend:** SvelteKit 2 · Svelte 5 Runes · adapter-static (SPA) · TypeScript · Stencil 4 web components
 **Data:** Amazon RDS (PostgreSQL) · Amazon DynamoDB (single-table)
 **AWS:** VPC · S3 · CloudFront · ALB · ECS Fargate · ECR · EventBridge · Lambda · SQS (DLQ) · SNS · Secrets Manager · IAM · CloudWatch
-**DevOps:** Docker · Docker Compose · Terraform · Git
+**DevOps:** Docker · Docker Compose · Git
 
 ## Microservices
 
@@ -146,12 +145,10 @@ cd components-stencil && npm install && npm run build
 cd ../frontend && npm install && npm run dev      # static SPA dev server on :5173
 ```
 
-### AWS (Session 3 — design validated, not deployed)
-```bash
-cd infra/envs/dev
-terraform init -backend=false && terraform validate   # → valid
-```
-Deploy steps and intentional gaps (MSK/Kafka, HTTPS/ACM, internal routing): [infra/README.md](infra/README.md).
+### AWS (Session 3)
+The AWS deployment is documented end to end — console setup for every resource (VPC, RDS, ECS, ALB,
+EventBridge/Lambda/SQS, S3 + CloudFront, CloudWatch) plus a screenshot evidence checklist — in
+[docs/11-cloud-deployment.md](docs/11-cloud-deployment.md).
 
 ---
 
@@ -167,7 +164,6 @@ Deploy steps and intentional gaps (MSK/Kafka, HTTPS/ACM, internal routing): [inf
   routes `/api/*` to the backend ALB as a second origin so the SPA calls the API same-origin with a client-side
   Bearer JWT; local development calls services directly with CORS. (A Node/SSR + httpOnly-cookie variant is
   possible but the brief specifies S3.) Documented in `frontend/README.md`.
-- **IaC:** Terraform (over CloudFormation) — modular, provider-agnostic, easier to read/review.
 - **Multi-tenancy:** shared-schema with a `tenant_id` discriminator + Hibernate `@Filter`, enabled per
   transaction via an AOP aspect, driven by a `TenantContext` populated from the JWT. (Rationale in doc 08.)
 - **Idempotency:** 3 layers — unique DB constraints, DynamoDB PROCESSED markers, and event replay safety.

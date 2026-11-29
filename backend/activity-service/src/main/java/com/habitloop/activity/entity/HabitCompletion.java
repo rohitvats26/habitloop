@@ -9,16 +9,18 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 import org.hibernate.annotations.Filter;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
+/**
+ * A single logged completion. A habit may be completed several times on the same day when its schedule sets a
+ * {@code perDay} target (e.g. drink water 3×/day), so there is no unique constraint on (habit_id, completion_date).
+ */
 @Entity
-@Table(name = "habit_completions", uniqueConstraints = @UniqueConstraint(
-        name = "uq_completion_per_day", columnNames = {"habit_id", "completion_date"}))
+@Table(name = "habit_completions")
 @Filter(name = "tenantFilter", condition = "tenant_id = :tenantId")
 public class HabitCompletion {
 

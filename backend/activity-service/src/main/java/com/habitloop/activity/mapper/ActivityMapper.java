@@ -28,7 +28,8 @@ public class ActivityMapper {
     }
 
     public HabitResponse toHabitResponse(Habit habit, HabitStreak streak, HabitWeeklyProgress weeklyProgress,
-                                         HabitScheduleVersionDto active, HabitScheduleVersionDto pending) {
+                                         HabitScheduleVersionDto active, HabitScheduleVersionDto pending,
+                                         int perDay, int todayCount) {
         StreakDto streakDto = streak == null
                 ? StreakDto.zero()
                 : new StreakDto(streak.getCurrentStreak(), streak.getLongestStreak());
@@ -39,6 +40,8 @@ public class ActivityMapper {
                 active.frequency(),
                 active.schedule(),
                 active.targetPerPeriod(),
+                perDay,
+                todayCount,
                 habit.isActive(),
                 streakDto,
                 habit.getPausedUntil(),

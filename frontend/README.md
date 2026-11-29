@@ -55,11 +55,12 @@ and register, or log in with the seeded demo user `ria@acme.com` / `Password123!
 cd frontend
 # point every VITE_*_SERVICE_URL at the CloudFront domain (same-origin /api/*; see .env.example), then:
 npm run build                      # outputs static site to ./build
-aws s3 sync build/ s3://<frontend-bucket>/ --delete   # bucket name = terraform output frontend_bucket
+aws s3 sync build/ s3://<frontend-bucket>/ --delete   # bucket name = the frontend bucket from the S3 console
 aws cloudfront create-invalidation --distribution-id <id> --paths "/*"   # flush the edge cache
 ```
-The frontend URL is `terraform output frontend_url` — a CloudFront HTTPS endpoint serving the SPA from the
-private S3 bucket (Origin Access Control) and routing `/api/*` to the backend ALB for global, low-latency access.
+The frontend URL is the CloudFront distribution's domain name (from the CloudFront console) — a CloudFront
+HTTPS endpoint serving the SPA from the private S3 bucket (Origin Access Control) and routing `/api/*` to the
+backend ALB for global, low-latency access.
 
 ## Project layout
 ```

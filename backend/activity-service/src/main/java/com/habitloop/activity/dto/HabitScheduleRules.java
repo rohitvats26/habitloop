@@ -11,7 +11,8 @@ import java.util.Set;
 
 public final class HabitScheduleRules {
 
-    private static final Set<String> SUPPORTED_FIELDS = Set.of("targetTime", "daysOfWeek", "perWeek");
+    private static final Set<String> SUPPORTED_FIELDS = Set.of("targetTime", "daysOfWeek", "perWeek", "perDay");
+    private static final int MAX_PER_DAY = 50;
 
     private HabitScheduleRules() {
     }
@@ -22,11 +23,22 @@ public final class HabitScheduleRules {
         }
         boolean hasDays = schedule != null && schedule.containsKey("daysOfWeek");
         boolean hasWeeklyTarget = schedule != null && schedule.containsKey("perWeek");
-        return switch (frequency) {
+        boolean hasPerDay = schedule != null && schedule.containsKey("perDay");
+        boolean ok = switch (frequency) {
             case CUSTOM -> hasDays || hasWeeklyTarget;
             case WEEKLY -> !hasDays;
             case DAILY -> !hasDays && !hasWeeklyTarget;
         };
+        if (!ok) {
+            return false;
+        }
+        // perDay (multiple completions on a scheduled day) only applies to day-based schedules —
+        // DAILY or specific weekdays — not a weekly count target.
+        if (hasPerDay) {
+            boolean weeklyStyle = frequency != Frequency.DAILY && !hasDays;
+            return !weeklyStyle;
+        }
+        return true;
     }
 
     public static boolean isValid(Map<String, Object> schedule) {
@@ -74,6 +86,17 @@ public final class HabitScheduleRules {
             }
             int perWeek = number.intValue();
             if (number.doubleValue() != perWeek || perWeek < 1 || perWeek > 7) {
+                return false;
+            }
+        }
+
+        if (schedule.containsKey("perDay")) {
+            Object value = schedule.get("perDay");
+            if (!(value instanceof Number number)) {
+                return false;
+            }
+            int perDay = number.intValue();
+            if (number.doubleValue() != perDay || perDay < 1 || perDay > MAX_PER_DAY) {
                 return false;
             }
         }

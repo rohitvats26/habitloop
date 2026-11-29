@@ -140,14 +140,14 @@ class HabitServiceTest {
         LocalDate today = LocalDate.now(TimeZones.INDIA);
         when(habits.findForUpdateByIdAndUserIdAndTenantIdAndDeletedAtIsNull(habitId, userId, tenantId))
                 .thenReturn(Optional.of(habit));
-        when(completions.existsByHabitIdAndCompletionDate(habitId, today))
-                .thenReturn(false);
+        when(completions.countByHabitIdAndTenantIdAndCompletionDate(habitId, tenantId, today))
+                .thenReturn(0L);
         when(completions.saveAndFlush(any(HabitCompletion.class))).thenAnswer(i -> {
             HabitCompletion c = i.getArgument(0);
             c.setId(UUID.randomUUID());
             return c;
         });
-        when(completions.findDates(habitId, tenantId)).thenReturn(List.of(today));
+        when(completions.findDateCounts(habitId, tenantId)).thenReturn(List.of(dc(today, 1)));
         when(streaks.findByHabitId(habitId)).thenReturn(Optional.empty());
         when(streaks.save(any(HabitStreak.class))).thenAnswer(i -> i.getArgument(0));
         when(activityLogs.save(any(ActivityLog.class))).thenAnswer(i -> {
@@ -175,11 +175,44 @@ class HabitServiceTest {
     void complete_duplicateSameDay_throwsConflict() {
         when(habits.findForUpdateByIdAndUserIdAndTenantIdAndDeletedAtIsNull(habitId, userId, tenantId))
                 .thenReturn(Optional.of(habit()));
-        when(completions.existsByHabitIdAndCompletionDate(any(), any())).thenReturn(true);
+        when(completions.countByHabitIdAndTenantIdAndCompletionDate(any(), any(), any())).thenReturn(1L);
 
         assertThatThrownBy(() -> service.complete(habitId, new CompletionRequest(LocalDate.of(2026, 11, 23), null)))
                 .isInstanceOf(DuplicateResourceException.class);
         verify(events, never()).publishEvent(any());
+    }
+
+    @Test
+    void complete_perDayTarget_allowsUntilTargetThenRejects() {
+        savedVersions.clear();
+        savedVersions.add(new HabitScheduleVersion(habitId, tenantId, LocalDate.of(1, 1, 1),
+                Frequency.DAILY, "{\"perDay\":2}", 1));
+        Habit habit = habit();
+        habit.setSchedule("{\"perDay\":2}");
+        LocalDate today = LocalDate.now(TimeZones.INDIA);
+        when(habits.findForUpdateByIdAndUserIdAndTenantIdAndDeletedAtIsNull(habitId, userId, tenantId))
+                .thenReturn(Optional.of(habit));
+        // first call: 1 logged so far (< target 2) -> allowed; second call: 2 logged (== target) -> rejected
+        when(completions.countByHabitIdAndTenantIdAndCompletionDate(habitId, tenantId, today))
+                .thenReturn(1L, 2L);
+        when(completions.saveAndFlush(any(HabitCompletion.class))).thenAnswer(i -> {
+            HabitCompletion c = i.getArgument(0);
+            c.setId(UUID.randomUUID());
+            return c;
+        });
+        when(completions.findDateCounts(habitId, tenantId)).thenReturn(List.of(dc(today, 2)));
+        when(streaks.findByHabitId(habitId)).thenReturn(Optional.empty());
+        when(streaks.save(any(HabitStreak.class))).thenAnswer(i -> i.getArgument(0));
+        when(activityLogs.save(any(ActivityLog.class))).thenAnswer(i -> {
+            ActivityLog l = i.getArgument(0);
+            l.setId(UUID.randomUUID());
+            return l;
+        });
+
+        assertThat(service.complete(habitId, new CompletionRequest(today, null))).isNotNull();
+
+        assertThatThrownBy(() -> service.complete(habitId, new CompletionRequest(today, null)))
+                .isInstanceOf(DuplicateResourceException.class);
     }
 
     @Test
@@ -226,8 +259,8 @@ class HabitServiceTest {
     void getRecalculatesExpiredCurrentStreakWithoutAnotherCompletion() {
         when(habits.findByIdAndUserIdAndTenantIdAndDeletedAtIsNull(habitId, userId, tenantId))
                 .thenReturn(Optional.of(habit()));
-        when(completions.findDates(habitId, tenantId))
-                .thenReturn(List.of(LocalDate.now(TimeZones.INDIA).minusDays(2)));
+        when(completions.findDateCounts(habitId, tenantId))
+                .thenReturn(List.of(dc(LocalDate.now(TimeZones.INDIA).minusDays(2), 1)));
 
         HabitResponse response = service.get(habitId);
 
@@ -306,14 +339,44 @@ class HabitServiceTest {
         snapshot.setSnapshotDayLongest(2);
         snapshot.setSnapshotWeekLongest(0);
         when(streaks.findByHabitId(habitId)).thenReturn(Optional.of(snapshot));
-        when(completions.findDatesFrom(habitId, tenantId, monday)).thenReturn(
+        when(completions.findDateCountsFrom(habitId, tenantId, monday)).thenReturn(
                 java.util.stream.LongStream.rangeClosed(0, java.time.temporal.ChronoUnit.DAYS.between(monday, today))
-                        .mapToObj(monday::plusDays).toList());
+                        .mapToObj(offset -> dc(monday.plusDays(offset), 1)).toList());
 
         HabitResponse response = service.get(habitId);
 
         assertThat(response.streak().current()).isEqualTo(2 + today.getDayOfWeek().getValue());
-        verify(completions, never()).findDates(any(), any());
+        verify(completions, never()).findDateCounts(any(), any());
+    }
+
+    @Test
+    void dayHistory_marksMissedScheduledDays() throws Exception {
+        Habit habit = habit();
+        LocalDate today = LocalDate.now(TimeZones.INDIA);
+        java.lang.reflect.Field createdAt = Habit.class.getDeclaredField("createdAt");
+        createdAt.setAccessible(true);
+        createdAt.set(habit, today.minusDays(3).atStartOfDay(TimeZones.INDIA).toOffsetDateTime());
+        when(habits.findByIdAndUserIdAndTenantIdAndDeletedAtIsNull(habitId, userId, tenantId))
+                .thenReturn(Optional.of(habit));
+        // completed 3 and 1 days ago; 2 days ago missed; today still pending
+        when(completions.findDateCountsFrom(any(), any(), any()))
+                .thenReturn(List.of(dc(today.minusDays(3), 1), dc(today.minusDays(1), 1)));
+
+        var history = service.dayHistory(habitId, 30);
+
+        assertThat(history).hasSize(4);
+        assertThat(history.get(0).date()).isEqualTo(today);
+        assertThat(history.get(0).status()).isEqualTo("PENDING");
+        assertThat(history).anyMatch(d -> d.date().equals(today.minusDays(1)) && d.status().equals("DONE"));
+        assertThat(history).anyMatch(d -> d.date().equals(today.minusDays(2)) && d.status().equals("MISSED"));
+        assertThat(history).anyMatch(d -> d.date().equals(today.minusDays(3)) && d.status().equals("DONE"));
+    }
+
+    private static HabitCompletionRepository.DateCount dc(LocalDate date, long count) {
+        return new HabitCompletionRepository.DateCount() {
+            @Override public LocalDate getDate() { return date; }
+            @Override public long getCount() { return count; }
+        };
     }
 
     private Habit habit() {

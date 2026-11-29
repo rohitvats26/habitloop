@@ -217,7 +217,7 @@ public final class StreakCalculator {
         return new Result(newCurrent, newLongest, newLast);
     }
 
-    private static boolean isScheduled(LocalDate date, Map<String, Object> schedule) {
+    public static boolean isScheduled(LocalDate date, Map<String, Object> schedule) {
         Object rawDays = schedule.get("daysOfWeek");
         if (!(rawDays instanceof List<?> days) || days.isEmpty()) {
             return true;

@@ -4,6 +4,7 @@ import com.habitloop.activity.dto.ActivityLogResponse;
 import com.habitloop.activity.dto.CompletionRequest;
 import com.habitloop.activity.dto.CompletionResponse;
 import com.habitloop.activity.dto.CreateHabitRequest;
+import com.habitloop.activity.dto.HabitDayStatus;
 import com.habitloop.activity.dto.HabitResponse;
 import com.habitloop.activity.dto.PauseHabitRequest;
 import com.habitloop.activity.dto.UpdateHabitRequest;
@@ -23,9 +24,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -93,5 +96,12 @@ public class HabitController {
     public PageResponse<ActivityLogResponse> completions(@PathVariable UUID id,
                                                          @PageableDefault(size = 20) Pageable pageable) {
         return habitService.completions(id, pageable);
+    }
+
+    @GetMapping("/{id}/history")
+    @Operation(summary = "Day-by-day history (done / partial / missed) for recent scheduled days")
+    public List<HabitDayStatus> history(@PathVariable UUID id,
+                                        @RequestParam(defaultValue = "30") int days) {
+        return habitService.dayHistory(id, days);
     }
 }

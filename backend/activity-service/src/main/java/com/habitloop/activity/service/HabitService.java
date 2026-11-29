@@ -4,6 +4,7 @@ import com.habitloop.activity.dto.CompletionRequest;
 import com.habitloop.activity.dto.CompletionResponse;
 import com.habitloop.activity.dto.CreateHabitRequest;
 import com.habitloop.activity.dto.HabitResponse;
+import com.habitloop.activity.dto.HabitDayStatus;
 import com.habitloop.activity.dto.HabitPauseRange;
 import com.habitloop.activity.dto.HabitScheduleRules;
 import com.habitloop.activity.dto.HabitScheduleVersionDto;
@@ -43,7 +44,11 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.DayOfWeek;
 import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -220,8 +225,12 @@ public class HabitService {
             throw new InvalidRequestException("Completion date cannot be in the future");
         }
 
-        if (completions.existsByHabitIdAndCompletionDate(habitId, date)) {
-            throw new DuplicateResourceException("Habit already completed on " + date);
+        int perDay = perDayFor(StreakCalculator.scheduleAt(scheduleVersions(habit), date));
+        long already = completions.countByHabitIdAndTenantIdAndCompletionDate(habitId, habit.getTenantId(), date);
+        if (already >= perDay) {
+            throw new DuplicateResourceException(perDay == 1
+                    ? "Habit already completed on " + date
+                    : "Habit already completed " + perDay + " times on " + date);
         }
 
         HabitCompletion completion = new HabitCompletion();
@@ -254,6 +263,64 @@ public class HabitService {
         return PageResponse.of(page);
     }
 
+    /** Day-by-day history over the last {@code days} days: each scheduled day marked DONE / PARTIAL / MISSED,
+     *  with today shown as PENDING. Rest days and paused days are omitted. Most recent first. */
+    @Transactional(readOnly = true)
+    public List<HabitDayStatus> dayHistory(UUID habitId, int days) {
+        Habit habit = requireHabit(habitId);
+        int window = Math.max(1, Math.min(days, 90));
+        LocalDate today = LocalDate.now(TimeZones.INDIA);
+        LocalDate createdOn = habit.getCreatedAt() == null
+                ? today
+                : habit.getCreatedAt().atZoneSameInstant(TimeZones.INDIA).toLocalDate();
+        LocalDate windowStart = today.minusDays(window - 1L);
+        LocalDate start = windowStart.isAfter(createdOn) ? windowStart : createdOn;
+        var versions = scheduleVersions(habit);
+        var pauses = pauseRanges(habit, start, today);
+        Map<LocalDate, Long> counts = new HashMap<>();
+        for (var dc : completions.findDateCountsFrom(habitId, habit.getTenantId(), start)) {
+            if (!dc.getDate().isAfter(today)) {
+                counts.put(dc.getDate(), dc.getCount());
+            }
+        }
+        List<HabitDayStatus> history = new ArrayList<>();
+        for (LocalDate date = start; !date.isAfter(today); date = date.plusDays(1)) {
+            if (isPaused(date, pauses)) {
+                continue;
+            }
+            var version = StreakCalculator.scheduleAt(versions, date);
+            int count = counts.getOrDefault(date, 0L).intValue();
+            if (StreakCalculator.isWeekly(version)) {
+                if (count > 0) {
+                    history.add(new HabitDayStatus(date, "DONE", count, 1));
+                }
+                continue;
+            }
+            if (!StreakCalculator.isScheduled(date, version.schedule())) {
+                continue;
+            }
+            int target = perDayFor(version);
+            String status;
+            if (count >= target) {
+                status = "DONE";
+            } else if (date.isEqual(today)) {
+                status = "PENDING";
+            } else if (count > 0) {
+                status = "PARTIAL";
+            } else {
+                status = "MISSED";
+            }
+            history.add(new HabitDayStatus(date, status, count, target));
+        }
+        Collections.reverse(history);
+        return history;
+    }
+
+    private static boolean isPaused(LocalDate date, List<HabitPauseRange> pauses) {
+        return pauses.stream().anyMatch(pause ->
+                !date.isBefore(pause.startDate()) && date.isBefore(pause.resumeDate()));
+    }
+
     private StreakDto updateStreak(Habit habit, LocalDate today) {
         refreshStreakSnapshot(habit, today);
         StreakCalculator.Result r = calculateStreak(habit, today, scheduleVersions(habit));
@@ -268,11 +335,12 @@ public class HabitService {
             s.setUserId(habit.getUserId());
             return s;
         });
-        List<LocalDate> dates = completions.findDates(habit.getId(), habit.getTenantId());
+        var versions = scheduleVersions(habit);
+        List<LocalDate> dates = qualifyingDates(completions.findDateCounts(habit.getId(), habit.getTenantId()), versions);
         LocalDate boundary = today.with(DayOfWeek.MONDAY);
         List<LocalDate> prior = dates.stream().filter(date -> date.isBefore(boundary)).toList();
         LocalDate first = prior.isEmpty() ? boundary : prior.get(0);
-        var snapshot = StreakCalculator.calculateVersioned(prior, boundary, scheduleVersions(habit),
+        var snapshot = StreakCalculator.calculateVersioned(prior, boundary, versions,
                 pauseRanges(habit, first, boundary));
         streak.setCurrentStreak(snapshot.current());
         streak.setLongestStreak(snapshot.result().longest());
@@ -310,8 +378,9 @@ public class HabitService {
         var versions = scheduleVersions(habit);
         var active = StreakCalculator.scheduleAt(versions, today);
         var pending = versions.stream().filter(version -> version.effectiveDate().isAfter(today)).findFirst().orElse(null);
-        int completed = completions.countByHabitIdAndTenantIdAndCompletionDateBetween(
-                habit.getId(), habit.getTenantId(), weekStart, today);
+        int completed = (int) qualifyingDates(
+                completions.findDateCountsFrom(habit.getId(), habit.getTenantId(), weekStart), versions)
+                .stream().filter(date -> !date.isAfter(today)).count();
         LocalDate createdOn = habit.getCreatedAt() == null
                 ? today
                 : habit.getCreatedAt().atZoneSameInstant(TimeZones.INDIA).toLocalDate();
@@ -327,7 +396,27 @@ public class HabitService {
         HabitStreak displayStreak = new HabitStreak();
         displayStreak.setCurrentStreak(calculated.current());
         displayStreak.setLongestStreak(calculated.longest());
-        return mapper.toHabitResponse(habit, displayStreak, progress, active, pending);
+        int perDay = perDayFor(active);
+        int todayCount = (int) completions.countByHabitIdAndTenantIdAndCompletionDate(
+                habit.getId(), habit.getTenantId(), today);
+        return mapper.toHabitResponse(habit, displayStreak, progress, active, pending, perDay, todayCount);
+    }
+
+    private static int perDayFor(HabitScheduleVersionDto version) {
+        return version.schedule().get("perDay") instanceof Number number && number.intValue() > 0
+                ? number.intValue() : 1;
+    }
+
+    /** Dates whose logged completions met that day's per-day target — i.e. the days that count as "done". */
+    private static List<LocalDate> qualifyingDates(List<HabitCompletionRepository.DateCount> counts,
+                                                   List<HabitScheduleVersionDto> versions) {
+        List<LocalDate> qualifying = new java.util.ArrayList<>();
+        for (HabitCompletionRepository.DateCount dc : counts) {
+            if (dc.getCount() >= perDayFor(StreakCalculator.scheduleAt(versions, dc.getDate()))) {
+                qualifying.add(dc.getDate());
+            }
+        }
+        return qualifying;
     }
 
     private StreakCalculator.Result calculateStreak(Habit habit, LocalDate today,
@@ -336,13 +425,15 @@ public class HabitService {
         if (stored != null && stored.getSnapshotDate() != null && !stored.getSnapshotDate().isAfter(today)
                 && stored.getSnapshotDayLongest() != null && stored.getSnapshotWeekLongest() != null) {
             LocalDate from = stored.getSnapshotDate();
-            List<LocalDate> dates = completions.findDatesFrom(habit.getId(), habit.getTenantId(), from);
+            List<LocalDate> dates = qualifyingDates(
+                    completions.findDateCountsFrom(habit.getId(), habit.getTenantId(), from), versions);
             var seed = new StreakCalculator.Snapshot(stored.getCurrentStreak(), stored.getSnapshotDayLongest(),
                     stored.getSnapshotWeekLongest(), stored.getLastCompleted(),
                     StreakCalculator.isWeekly(StreakCalculator.scheduleAt(versions, from)));
             return StreakCalculator.advance(dates, from, today, versions, pauseRanges(habit, from, today), seed).result();
         }
-        List<LocalDate> dates = completions.findDates(habit.getId(), habit.getTenantId());
+        List<LocalDate> dates = qualifyingDates(
+                completions.findDateCounts(habit.getId(), habit.getTenantId()), versions);
         LocalDate first = dates.isEmpty() ? today : dates.get(0);
         return StreakCalculator.calculateVersioned(dates, today, versions, pauseRanges(habit, first, today)).result();
     }

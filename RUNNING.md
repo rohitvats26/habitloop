@@ -58,4 +58,4 @@ docker compose -f backend/docker-compose.yml down         # add -v to also drop 
   the target database, for example
   `docker compose -f backend/docker-compose.yml exec postgres psql -U habitloop -d habitloop_user`.
   The other service databases are `habitloop_activity`, `habitloop_challenge`, and `habitloop_integration`.
-- AWS is **not** deployed by this; see docs/06 for the Terraform-based deployment design.
+- AWS is **not** deployed by this; see docs/06 for the AWS design and docs/11 for the console deployment runbook.

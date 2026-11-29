@@ -28,6 +28,8 @@ export interface Habit {
   frequency: 'DAILY' | 'WEEKLY' | 'CUSTOM';
   schedule: Record<string, unknown>;
   targetPerPeriod: number;
+  perDay: number;
+  todayCount: number;
   pendingSchedule?: {
     effectiveDate: string;
     frequency: 'DAILY' | 'WEEKLY' | 'CUSTOM';
@@ -38,6 +40,13 @@ export interface Habit {
   pausedUntil?: string;
   weeklyProgress: { completed: number; expected: number; consistencyPercent: number };
   streak: { current: number; longest: number };
+}
+
+export interface HabitDayStatus {
+  date: string;
+  status: 'DONE' | 'PARTIAL' | 'MISSED' | 'PENDING';
+  count: number;
+  target: number;
 }
 
 export interface Achievement {

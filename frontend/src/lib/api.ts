@@ -15,6 +15,7 @@ import type {
   CohortSummary,
   GoogleHealthStatus,
   Habit,
+  HabitDayStatus,
   Invitation,
   PatternSummary,
   RecommendationResponse,
@@ -182,7 +183,9 @@ export const api = {
     complete: (id: string, body: unknown) =>
       call('activity', `/api/habits/${id}/completions`, { method: 'POST', body }),
     completions: (id: string, page = 0, size = 20) =>
-      call<Page<ActivityLog>>('activity', `/api/habits/${id}/completions?page=${page}&size=${size}&sort=completionDate,desc&sort=id,asc`)
+      call<Page<ActivityLog>>('activity', `/api/habits/${id}/completions?page=${page}&size=${size}&sort=completionDate,desc&sort=id,asc`),
+    history: (id: string, days = 30) =>
+      call<HabitDayStatus[]>('activity', `/api/habits/${id}/history?days=${days}`)
   },
   activity: {
     log: (query: ActivityQuery = {}) => {

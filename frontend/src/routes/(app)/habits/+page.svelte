@@ -10,7 +10,7 @@
   import { userDateString } from '$lib/date';
   import { pushToast } from '$lib/stores/toast.svelte';
   import { guardUnsavedChanges, UNSAVED_CHANGES_MESSAGE } from '$lib/unsaved';
-  import type { ActivityLog, Habit } from '$lib/types';
+  import type { Habit, HabitDayStatus } from '$lib/types';
 
   let habits = $state<Habit[]>([]);
   let listError = $state('');
@@ -33,10 +33,13 @@
     paused: { label: 'Paused', tone: 'tone-accent', stripe: 'var(--accent)' },
     unknown: { label: 'Status unavailable', tone: 'tone-muted', stripe: 'var(--border)' }
   };
+  function habitDone(habit: Habit): boolean {
+    return (habit.todayCount ?? 0) >= (habit.perDay ?? 1);
+  }
   function habitStatus(habit: Habit): HabitStatus {
     if (!habit.active) return 'paused';
-    if (!today || !completedHabitIds) return 'unknown';
-    if (completedHabitIds.includes(habit.id)) return 'done';
+    if (!today) return 'unknown';
+    if (habitDone(habit)) return 'done';
     return habitDayKind(habit, today) as HabitStatus;
   }
   const counts = $derived({
@@ -62,12 +65,10 @@
   let showForm = $state(false);
   let editingHabitId = $state<string | null>(null);
   let historyHabitId = $state<string | null>(null);
-  let completionHistory = $state<ActivityLog[]>([]);
+  let completionHistory = $state<HabitDayStatus[]>([]);
   let historyLoading = $state(false);
   let historyError = $state('');
   let historyRequest = 0;
-  let historyPage = $state(0);
-  let historyTotalPages = $state(0);
   let reloadRequest = 0;
 
   let name = $state('');
@@ -94,7 +95,8 @@
       parts.push(days.map((day) => weekdays.find((item) => item.value === day)?.label ?? String(day)).join(', '));
       if (typeof plan.schedule.perWeek === 'number') parts.push(`(${plan.schedule.perWeek} per week)`);
     } else if (plan.frequency === 'DAILY') {
-      parts.push('Every day');
+      const perDay = typeof plan.schedule.perDay === 'number' ? plan.schedule.perDay : 1;
+      parts.push(perDay > 1 ? `${perDay}× a day` : 'Every day');
     } else {
       parts.push(`${plan.schedule.perWeek ?? plan.targetPerPeriod} times per week`);
     }
@@ -174,7 +176,8 @@
         schedule: {
           ...(targetTime ? { targetTime } : {}),
           ...(frequency === 'CUSTOM' && selectedDays.length > 0 ? { daysOfWeek: selectedDays } : {}),
-          ...(frequency !== 'DAILY' ? { perWeek: Number(targetPerPeriod) } : {})
+          ...(frequency !== 'DAILY' ? { perWeek: Number(targetPerPeriod) } : {}),
+          ...(frequency === 'DAILY' && Number(targetPerPeriod) > 1 ? { perDay: Number(targetPerPeriod) } : {})
         }
       };
       if (editingHabitId) {
@@ -206,7 +209,9 @@
     frequency = planned.frequency;
     targetPerPeriod = typeof planned.schedule?.perWeek === 'number'
       ? planned.schedule.perWeek
-      : planned.targetPerPeriod;
+      : typeof planned.schedule?.perDay === 'number'
+        ? planned.schedule.perDay
+        : planned.targetPerPeriod;
     targetTime = String(planned.schedule?.targetTime ?? '');
     selectedDays = Array.isArray(planned.schedule?.daysOfWeek)
       ? planned.schedule.daysOfWeek.filter((day): day is number => typeof day === 'number')
@@ -234,7 +239,8 @@
   }
 
   async function complete(id: string) {
-    if (completedHabitIds === null || completedHabitIds.includes(id) || completingHabitIds.includes(id)) return;
+    const current = habits.find((habit) => habit.id === id);
+    if (!current || habitDone(current) || completingHabitIds.includes(id)) return;
     completingHabitIds = [...completingHabitIds, id];
     try {
       const currentDate = await userDateString();
@@ -245,7 +251,12 @@
       }
       await api.habits.complete(id, { date: currentDate });
       await reload();
-      pushToast('Marked done for today', 'success');
+      const updated = habits.find((habit) => habit.id === id);
+      if (updated && updated.perDay > 1 && !habitDone(updated)) {
+        pushToast(`Logged ${updated.todayCount}/${updated.perDay} for today`, 'success');
+      } else {
+        pushToast('Marked done for today', 'success');
+      }
     } catch (e) {
       pushToast(e instanceof Error ? e.message : 'Failed', 'error');
     } finally {
@@ -301,24 +312,22 @@
     }
 
     historyHabitId = id;
-    await loadHistory(id, 0);
+    await loadHistory(id);
   }
 
-  async function loadHistory(id: string, pageNumber: number) {
+  async function loadHistory(id: string) {
     completionHistory = [];
     historyError = '';
     historyLoading = true;
     const request = ++historyRequest;
     try {
-      const page = await api.habits.completions(id, pageNumber);
+      const days = await api.habits.history(id, 30);
       if (request === historyRequest) {
-        completionHistory = page.content;
-        historyPage = page.page;
-        historyTotalPages = page.totalPages;
+        completionHistory = days;
       }
     } catch (e) {
       if (request === historyRequest) {
-        historyError = e instanceof ApiError ? e.message : 'Failed to load completion history.';
+        historyError = e instanceof ApiError ? e.message : 'Failed to load history.';
       }
     } finally {
       if (request === historyRequest) historyLoading = false;
@@ -327,6 +336,13 @@
 
   function formatCompletionDate(value: string) {
     return new Date(value).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium' });
+  }
+
+  function dayStatusLabel(day: HabitDayStatus): string {
+    if (day.status === 'DONE') return day.target > 1 ? `Done ${day.count}/${day.target}` : 'Done';
+    if (day.status === 'MISSED') return 'Missed';
+    if (day.status === 'PARTIAL') return `Partial ${day.count}/${day.target}`;
+    return 'Pending';
   }
 </script>
 
@@ -376,7 +392,7 @@
     </div>
     <div class="field"><label class="label" for="description">Description</label><input class="input" id="description" bind:value={description} maxlength="500" /></div>
     <div class="row">
-      <div class="field"><label class="label" for="targetPerPeriod">{frequency === 'DAILY' ? 'Target per day' : 'Weekly target'}</label><input class="input" id="targetPerPeriod" type="number" min="1" max={frequency === 'DAILY' ? 1 : 7} step="1" bind:value={targetPerPeriod} required /></div>
+      <div class="field"><label class="label" for="targetPerPeriod">{frequency === 'DAILY' ? 'Times per day' : 'Weekly target'}</label><input class="input" id="targetPerPeriod" type="number" min="1" max={frequency === 'DAILY' ? 20 : 7} step="1" bind:value={targetPerPeriod} required /></div>
       <div class="field"><label class="label" for="targetTime">Target time</label><input class="input" id="targetTime" type="time" bind:value={targetTime} /></div>
     </div>
     {#if frequency === 'CUSTOM'}
@@ -406,7 +422,7 @@
   <div class="grid list">
     {#each visibleHabits as h (h.id)}
       {@const status = habitStatus(h)}
-      {@const done = completedHabitIds?.includes(h.id) ?? false}
+      {@const done = habitDone(h)}
       <article class="card habit accent-top" style={`--stripe: ${statusMeta[status].stripe}`} aria-labelledby={`habit-${h.id}`}>
         <header class="habit-head">
           <div>
@@ -449,8 +465,8 @@
         </div>
 
         <footer class="ops">
-          <button class="btn btn-primary done-btn" class:is-done={done} onclick={() => complete(h.id)} disabled={completedHabitIds === null || done || completingHabitIds.includes(h.id)} aria-busy={completingHabitIds.includes(h.id)}>
-            {completingHabitIds.includes(h.id) ? 'Saving…' : done ? '✓ Done today' : 'Mark done today'}
+          <button class="btn btn-primary done-btn" class:is-done={done} onclick={() => complete(h.id)} disabled={today === null || done || completingHabitIds.includes(h.id)} aria-busy={completingHabitIds.includes(h.id)}>
+            {completingHabitIds.includes(h.id) ? 'Saving…' : done ? '✓ Done today' : h.perDay > 1 ? `Log (${h.todayCount}/${h.perDay})` : 'Mark done today'}
           </button>
           <div class="secondary">
             <button class="btn btn-ghost" onclick={() => toggleHistory(h.id)} aria-expanded={historyHabitId === h.id}>
@@ -466,27 +482,23 @@
           </div>
         </footer>
         {#if historyHabitId === h.id}
-          <section class="history" aria-label={`${h.name} completion history`}>
-            <h3>Recent completions</h3>
+          <section class="history" aria-label={`${h.name} history`}>
+            <h3>Last 30 days</h3>
             {#if historyLoading}
               <span class="muted">Loading history…</span>
             {:else if historyError}
               <p class="error-text" role="alert">{historyError}</p>
             {:else if completionHistory.length}
-              <ul>
-                {#each completionHistory as completion (completion.id)}
-                  <li>{formatCompletionDate(completion.occurredAt)}</li>
+              <ul class="day-history">
+                {#each completionHistory as day (day.date)}
+                  <li class={`day day-${day.status.toLowerCase()}`}>
+                    <span class="day-date">{formatCompletionDate(day.date)}</span>
+                    <span class="day-status">{dayStatusLabel(day)}</span>
+                  </li>
                 {/each}
               </ul>
-              {#if historyTotalPages > 1}
-                <nav class="pagination" aria-label={`${h.name} completion history pages`}>
-                  <button class="btn" onclick={() => loadHistory(h.id, historyPage - 1)} disabled={historyPage === 0}>Previous</button>
-                  <span>Page {historyPage + 1} of {historyTotalPages}</span>
-                  <button class="btn" onclick={() => loadHistory(h.id, historyPage + 1)} disabled={historyPage + 1 >= historyTotalPages}>Next</button>
-                </nav>
-              {/if}
             {:else}
-              <p class="muted">No completions recorded yet.</p>
+              <p class="muted">No scheduled days in this window yet.</p>
             {/if}
           </section>
         {/if}
@@ -547,8 +559,14 @@
   .secondary .btn { min-height: 36px; padding: .35rem .65rem; font-size: .84rem; }
   .danger:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
   .history { border-top: 1px solid var(--border); padding-top: .85rem; }
-  .history ul { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; padding: 0; list-style: none; }
-  .history li { padding: .35rem .65rem; border-radius: 999px; background: color-mix(in srgb, var(--success) 12%, transparent); color: color-mix(in srgb, var(--success) 85%, var(--text)); font-size: .8rem; font-weight: 600; }
+  .day-history { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; padding: 0; list-style: none; }
+  .day-history .day { display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 600; }
+  .day-date { color: inherit; opacity: .85; }
+  .day-status { font-weight: 700; }
+  .day-done { background: color-mix(in srgb, var(--success) 12%, transparent); color: color-mix(in srgb, var(--success) 85%, var(--text)); }
+  .day-partial { background: color-mix(in srgb, var(--accent) 14%, transparent); color: color-mix(in srgb, var(--accent) 85%, var(--text)); }
+  .day-missed { background: color-mix(in srgb, var(--danger) 12%, transparent); color: color-mix(in srgb, var(--danger) 85%, var(--text)); }
+  .day-pending { background: var(--surface-2); color: var(--text-muted); }
   .history h3 { margin: 0 0 .55rem; font-size: .95rem; }
   .error-text { color: var(--danger); }
   .weekdays { display: flex; flex-wrap: wrap; gap: 0.5rem; border: 0; padding: 0; margin: 0 0 1rem; }
