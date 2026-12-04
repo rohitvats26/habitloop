@@ -64,7 +64,9 @@ create each piece individually.
 - **Internet Gateway:** attach to the VPC; default route for the public subnets.
 - **Route tables:** public → IGW; app → local (+ endpoints); data → local only.
 - **VPC endpoints (instead of a NAT Gateway):** gateway endpoints for S3 and DynamoDB; interface endpoints for
-  ECR `api`/`dkr`, Secrets Manager, and CloudWatch Logs — this gives private egress with **no NAT Gateway**.
+  ECR `api`/`dkr`, Secrets Manager, CloudWatch Logs, **SQS** and **EventBridge (`events`)** — this gives private
+  egress with **no NAT Gateway**. The last two are required: the services long-poll SQS and call `PutEvents`, and
+  without those endpoints (and with no NAT) the event pipeline silently stalls.
 - **Network ACLs:** one per tier; the data tier denies inbound from anything but the app subnets.
 
 📸 **`03-vpc.png`** — the `habitloop-dev` VPC (`10.0.0.0/16`).
@@ -168,6 +170,13 @@ Create the application secrets (the RDS master was created with the instance in 
 - **Services:** one per task def, placed in the **private app subnets**, attached to **ecs-sg**, min 2 tasks,
   target-tracking auto scaling on CPU (~60%), registered to the matching ALB target group.
 - **Health check:** `/actuator/health`.
+- **IAM — one task role per service (least privilege):** create `habitloop-<service>-task` for each service and
+  attach only what it needs — DynamoDB (analytics only), Secrets Manager create/read (integration only),
+  `events:PutEvents` (activity, integration, analytics) and `sqs:Receive/Delete/ChangeVisibility/GetQueueAttributes`
+  on **its own** queue (activity, challenge, analytics, recommendation). The matrix is in
+  [06-aws-infrastructure.md §4](06-aws-infrastructure.md). The shared *execution* role only pulls images, writes logs and reads the injected secrets.
+- **CORS:** set `HABITLOOP_CORS_ALLOWED_ORIGINS` on every service to the frontend origin (the S3 website URL, or the
+  CloudFront URL) instead of the local-dev default `*`.
 
 📸 **`13-ecs-cluster.png`** — the cluster with all six services.
 📸 **`14-ecs-services-running.png`** — services list, each `Running N/N`.
@@ -202,7 +211,11 @@ Create the application secrets (the RDS master was created with the instance in 
 
 - **EventBridge → Buses:** custom bus `habitloop-bus`.
 - **SQS:** one queue per consumer (analytics, challenge, activity, recommendation) + a shared internal **DLQ**.
-- **Lambda:** `partner-event-normalizer` (Java 17), upload the `lambda-normalizer` jar from step 3.2, set its DLQ.
+- **Lambda:** `partner-event-normalizer` (Java 17, 512 MB, 30 s), upload the **`-lambda.jar`** from step 3,
+  handler `com.habitloop.normalizer.PartnerEventLambdaHandler::handleRequest`, env `EVENT_BUS_NAME=habitloop-bus`.
+  Asynchronous invocation: 2 retries, **on failure → the partner-events DLQ** (the role needs `sqs:SendMessage` on it).
+- **DLQ access policy:** the rule target's dead-letter queue must allow `sqs:SendMessage` from `events.amazonaws.com`
+  (condition `aws:SourceArn` = the `partner.event.received` rule), otherwise undeliverable events are dropped silently.
 - **EventBridge → Rules** on the bus, each with its target:
   - `activity.logged` → analytics + challenge queues
   - `partner.event.received` (source `habitloop.integration`) → the **normalizer Lambda**
@@ -255,6 +268,10 @@ meantime, and the browser calls the ALB directly for `/api/*` (cross-origin, COR
 - **Alarms** (→ an SNS topic): API p99 latency, ALB 5xx, auth-failure spike, ECS unhealthy/restart loop,
   normalizer-Lambda errors, DLQ depth > 0, outbox backlog, low RDS storage.
 - **Logs:** each ECS service ships structured JSON logs to its own log group.
+- **How the PDF's monitor list is covered:** latency → `alb-latency-p99`; API failures → `alb-5xx` + Lambda errors;
+  authentication issues → a **log metric filter** on `UNAUTHORIZED` in the user-service group feeding `auth-failures-burst`;
+  queue depth → `ApproximateNumberOfMessagesVisible` / age alarms per queue + DLQ alarms; service restarts →
+  `RunningTaskCount < 1` per service (Container Insights) and an EventBridge rule that forwards crashed-task events to the SNS topic.
 
 📸 **`24-cloudwatch-dashboard.png`** — the "HabitLoop Ops" dashboard.
 📸 **`25-cloudwatch-alarms.png`** — the alarms list.
