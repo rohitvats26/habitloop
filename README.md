@@ -3,16 +3,16 @@
 HabitLoop is a community-oriented, **multi-tenant SaaS** where users register, track personal habits,
 join public/private challenges, connect **Google Health**, and receive analytics-driven
 recommendations. It is built as a **Spring Boot 3 microservices** backend, a **SvelteKit + Svelte 5**
-frontend with reusable **Stencil** web components, and an **AWS (S3+CloudFront/ECS/RDS/DynamoDB/EventBridge/Lambda)**
+frontend with reusable **Stencil** web components, and an **AWS (S3 [+ optional CloudFront]/ECS/RDS/DynamoDB/EventBridge/Lambda)**
 deployment documented as a step-by-step console runbook with screenshots.
 
 This repository answers the three assignment sessions end to end:
 
 | Session | Scope | Where | Verified |
 |---|---|---|---|
-| **1 — Microservices Design** | 6 Spring Boot services + shared `common`, DB-per-service, event-driven, multi-tenancy, JWT/RBAC | [`backend/`](backend/) | ✅ `mvn test` → **all unit/integration tests pass** |
-| **2 — Frontend Design** | SvelteKit (Svelte 5 Runes) **static SPA** on S3 (private) behind CloudFront, 14 pages, client-side JWT auth + 7 Stencil web components | [`frontend/`](frontend/), [`components-stencil/`](components-stencil/) | ✅ `npm run check`, frontend build, and Stencil build pass |
-| **3 — AWS Deployment & Security** | S3 + CloudFront (private OAC), ECS Fargate, RDS, DynamoDB, EventBridge + Lambda + SQS, Secrets Manager, CloudWatch | [`docs/11-cloud-deployment.md`](docs/11-cloud-deployment.md), [`backend/lambda-normalizer/`](backend/lambda-normalizer/) | ✅ console runbook + screenshot checklist (doc 11) |
+| **1 — Microservices Design** | 6 Spring Boot services + shared `common`, DB-per-service, event-driven, multi-tenancy, JWT/RBAC | [`backend/`](backend/) | Unit/integration tests in every module (run `mvn test`; not re-run in the last review) |
+| **2 — Frontend Design** | SvelteKit (Svelte 5 Runes) **static SPA** on S3 (CloudFront optional), 14 pages, live-refreshing dashboard, client-side JWT auth + 7 Stencil web components | [`frontend/`](frontend/), [`components-stencil/`](components-stencil/) | ✅ `npm run check` (0 errors), 49 unit tests and the build pass |
+| **3 — AWS Deployment & Security** | S3 static website (+ optional CloudFront), ECS Fargate (per-service IAM roles), RDS, DynamoDB, EventBridge + Lambda + SQS, Secrets Manager, CloudWatch | [`docs/11-cloud-deployment.md`](docs/11-cloud-deployment.md), [`backend/lambda-normalizer/`](backend/lambda-normalizer/) | ✅ console runbook + screenshot checklist (doc 11) |
 
 > **Status.** Backend compiles and its tests pass. The frontend and Stencil library build locally. The AWS
 > deployment is documented step by step — console setup for every resource plus a screenshot evidence checklist
@@ -37,7 +37,7 @@ habitloop/
 │   ├── integration-service/      Google Health OAuth, sync & webhooks     (RDS)
 │   ├── analytics-service/        aggregated stats/trends                 (DynamoDB)
 │   └── recommendation-service/   heuristic recommendations               (reads analytics)
-├── frontend/                     SvelteKit static SPA (adapter-static → S3 + CloudFront) — 14 pages, client JWT auth
+├── frontend/                     SvelteKit static SPA (adapter-static → S3, optional CloudFront) — 14 pages, client JWT auth
 └── components-stencil/           @habitloop/components — 7 Stencil web components
 ```
 
@@ -49,7 +49,7 @@ habitloop/
 |---|----------|----------------|
 | 1 | [docs/01-requirements-analysis.md](docs/01-requirements-analysis.md) | Requirements from the brief, 15 assumptions, resolved ambiguities, open questions |
 | 2 | [docs/02-architecture.md](docs/02-architecture.md) | System & microservices architecture, service boundaries, tech-stack decisions |
-| 3 | [docs/03-diagrams.md](docs/03-diagrams.md) | 10 Mermaid diagrams (architecture + sequences) with explanations |
+| 3 | [docs/03-diagrams.md](docs/03-diagrams.md) | Mermaid diagrams: architecture, end-to-end event flow, network tiers |
 | 4 | [docs/04-database-design.md](docs/04-database-design.md) | Per-service RDS schemas (DB-per-service) + DynamoDB single-table design |
 | 5 | [docs/05-api-specification.md](docs/05-api-specification.md) | REST endpoints per service with request/response examples |
 | 6 | [docs/06-aws-infrastructure.md](docs/06-aws-infrastructure.md) | VPC, ALB, ECS, ECR, RDS, DynamoDB, EventBridge, Lambda, SQS, Secrets Manager, CloudWatch |
@@ -90,11 +90,11 @@ Two interaction styles — **synchronous** (REST, circuit-breaker protected) for
 **asynchronous** (events) for propagation and decoupling:
 
 **Synchronous (REST):**
-- The **SvelteKit static SPA** is served from a **private S3 bucket behind CloudFront** (HTTPS at the edge,
-  global low-latency delivery). CloudFront also routes `/api/*` to the backend **ALB** as a second origin, so
-  the browser calls the API **same-origin** with the JWT as a Bearer token — no cross-origin CORS hop;
-  build-time `VITE_*_SERVICE_URL` point at the CloudFront domain. Local development calls service ports
-  directly and uses the configured CORS origins.
+- The **SvelteKit static SPA** is served from **S3 static website hosting** and calls the ALB cross-origin with the
+  JWT as a Bearer token; the services accept only the frontend origin (`HABITLOOP_CORS_ALLOWED_ORIGINS`). With
+  `enable_cloudfront = true` (optional; new AWS accounts can be blocked from CloudFront until verified, doc 11 §12)
+  CloudFront adds HTTPS and global edge delivery and routes `/api/*` to the ALB, making calls same-origin
+  (build with empty `VITE_*_SERVICE_URL`). Local development calls service ports directly.
 - **challenge-service → user-service** `/internal/users/*` — verify a user exists in the same tenant before
   inviting (Resilience4j `@CircuitBreaker` with a fallback).
 - **recommendation-service → analytics-service** — pull the user's aggregated patterns on demand (also
@@ -117,7 +117,7 @@ analytics-service --analytics.updated-->       recommendation-service
   validates/enriches it into `partner.activity.normalized`, which activity-service ingests idempotently.
   Failures retry via the outbox / **SQS DLQ**.
 
-A full click-by-click story is in [docs/09-user-walkthrough.md](docs/09-user-walkthrough.md); all 10 flow
+A full click-by-click story is in [docs/09-user-walkthrough.md](docs/09-user-walkthrough.md); the
 diagrams are in [docs/03-diagrams.md](docs/03-diagrams.md), and the network topology is in
 [docs/diagrams/network-architecture.drawio](docs/diagrams/network-architecture.drawio).
 
@@ -158,12 +158,11 @@ EventBridge/Lambda/SQS, S3 + CloudFront, CloudWatch) plus a screenshot evidence 
 - **Web components:** Stencil (over Lit) — compiler emitting standards-based, framework-agnostic custom
   elements with typed props, lazy-loading and a generated loader; a good fit for a design-system library
   consumed by SvelteKit.
-- **Frontend hosting:** SvelteKit **static SPA (adapter-static) on a private S3 bucket behind CloudFront**, per
-  the case-study brief's "S3 for hosting and globally distributing the frontend with low-latency access."
-  CloudFront terminates HTTPS at the edge, serves the SPA from S3 (locked down via Origin Access Control), and
-  routes `/api/*` to the backend ALB as a second origin so the SPA calls the API same-origin with a client-side
-  Bearer JWT; local development calls services directly with CORS. (A Node/SSR + httpOnly-cookie variant is
-  possible but the brief specifies S3.) Documented in `frontend/README.md`.
+- **Frontend hosting:** SvelteKit **static SPA (adapter-static) on S3**, per the brief's "S3 for hosting and
+  globally distributing the frontend." Global distribution needs CloudFront, which is an optional Terraform
+  module because the account was blocked from it. Because the app is static, SvelteKit **server** form actions
+  (`+page.server.ts`) cannot run; creating habits, accepting invitations and linking Google Health are
+  client-side `<form>`/handler flows with pending and error states (see doc 01 §4). Documented in `frontend/README.md`.
 - **Multi-tenancy:** shared-schema with a `tenant_id` discriminator + Hibernate `@Filter`, enabled per
   transaction via an AOP aspect, driven by a `TenantContext` populated from the JWT. (Rationale in doc 08.)
 - **Idempotency:** 3 layers — unique DB constraints, DynamoDB PROCESSED markers, and event replay safety.

@@ -37,7 +37,10 @@ describe('wearable formatters', () => {
 });
 
 describe('loadWearableVitals', () => {
-  beforeEach(() => log.mockReset());
+  // Braces matter: a function RETURNED from beforeEach is run by vitest as a cleanup hook (it would call the mock with no args).
+  beforeEach(() => {
+    log.mockReset();
+  });
 
   it('maps the latest value per type and omits missing ones', async () => {
     log.mockImplementation(async ({ type }: { type: string }) => {

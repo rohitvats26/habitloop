@@ -2,6 +2,7 @@
   import Topbar from '$lib/components/Topbar.svelte';
   import LoadingState from '$lib/components/LoadingState.svelte';
   import { onMount } from 'svelte';
+  import { scheduleFollowUps, startLiveRefresh } from '$lib/live-refresh';
   import { api } from '$lib/api';
   import { userDateString, formatIstDate } from '$lib/date';
   import { habitDayKind } from '$lib/dashboard';
@@ -23,10 +24,13 @@
   let loading = $state(true);
   let error = $state('');
   let loadRequest = 0;
+  let lastUpdated = $state<Date | null>(null);
+  let cancelFollowUps: (() => void) | null = null;
 
-  async function load() {
+  // `silent` = background refresh: keep the current widgets on screen instead of flashing the spinner.
+  async function load(options: { silent?: boolean } = {}) {
     const request = ++loadRequest;
-    loading = true;
+    if (!options.silent) loading = true;
     error = '';
     const results = await Promise.allSettled([
       api.analytics.summary(),
@@ -68,6 +72,7 @@
     vitals = results[4].status === 'fulfilled' ? results[4].value : null;
     error = failures.join(' ');
     loading = false;
+    lastUpdated = new Date();
   }
 
   function errorMessage(reason: unknown): string {
@@ -91,6 +96,10 @@
       }
       await api.habits.complete(id, { date: currentDate });
       await load();
+      // Analytics / challenge progress are updated asynchronously from the activity.logged event,
+      // so pull again shortly after to show the aggregated numbers without a manual reload.
+      cancelFollowUps?.();
+      cancelFollowUps = scheduleFollowUps(() => load({ silent: true }));
       const updated = (habits ?? []).find((habit) => habit.id === id);
       pushToast(updated && updated.perDay > 1 && !habitDone(updated)
         ? `Logged ${updated.todayCount}/${updated.perDay} for today`
@@ -105,6 +114,13 @@
 
   onMount(() => {
     void load();
+    // External device (wearable) events arrive asynchronously through the event pipeline; poll while the
+    // tab is visible and refresh on return so the dashboard reflects them without a manual reload.
+    const stopLive = startLiveRefresh(() => load({ silent: true }));
+    return () => {
+      stopLive();
+      cancelFollowUps?.();
+    };
   });
 
   const activeHabitList = $derived((habits ?? []).filter((habit) => habit.active));
@@ -126,6 +142,13 @@
 <svelte:window bind:innerWidth={viewportWidth} />
 
 <Topbar title="Dashboard" subtitle="Your habits, progress and next steps at a glance." />
+
+{#if lastUpdated}
+  <p class="live-note" aria-live="off" data-testid="live-indicator">
+    <span class="live-dot" aria-hidden="true"></span>
+    Live — updated {lastUpdated.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' })} IST
+  </p>
+{/if}
 
 {#if error}
   <div class="error-banner" role="alert">{error} <button class="btn" onclick={() => load()}>Retry</button></div>
@@ -276,6 +299,10 @@
 {/if}
 
 <style>
+  .live-note { display: flex; align-items: center; gap: .4rem; margin: 0 0 .75rem; font-size: .8rem; color: var(--text-muted, #667085); }
+  .live-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #16a34a; animation: live-pulse 2s ease-in-out infinite; }
+  @keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
   .hero {
     position: relative;
     display: flex;

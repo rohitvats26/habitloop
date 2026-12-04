@@ -2,7 +2,7 @@
 
 Production-shaped SaaS UI for HabitLoop. Session 2 of the assignment.
 
-> **Build verified:** `npm run check` and `npm run build` pass; the Stencil component library also builds.
+> **Verified:** `npm run check` (0 errors), `npm test` (49 tests) and `npm run build` pass.
 
 ## Architecture decisions
 - **SvelteKit 2 + Svelte 5 Runes** (`$state`, `$derived`, `$props`) for state.
@@ -13,9 +13,10 @@ Production-shaped SaaS UI for HabitLoop. Session 2 of the assignment.
   `Authorization: Bearer` header by the client API module (`src/lib/api.ts`). This is the documented
   trade-off of S3 static hosting: tokens are still accessible to same-origin scripts, but sessionStorage
   clears them when the tab closes. Expired tokens are rejected by the client guard. Habit completion and
-  challenge defaults use India Standard Time (`Asia/Kolkata`). Production serves the UI from a private S3 bucket
-  behind CloudFront (HTTPS, global edge), which also routes `/api/*` to the backend ALB so the SPA calls the API
-  same-origin; local development calls service ports directly (CORS).
+  challenge defaults use India Standard Time (`Asia/Kolkata`). Production serves the UI from S3 website hosting
+  (optionally behind CloudFront, which then also routes `/api/*` to the ALB); local development calls service ports directly (CORS).
+- **Live dashboard:** polls while the tab is visible, refreshes on return and shortly after each log
+  (`src/lib/live-refresh.ts`), so wearable events show up without a reload.
 - **Stencil** component library in [`../components-stencil`](../components-stencil) for reusable,
   framework-agnostic web components (`hl-progress-ring`, `hl-chart`, `hl-stat-card`, `hl-habit-card`,
   `hl-challenge-card`, `hl-partner-tile`, `hl-recommendation-card`), registered on the client in the root
@@ -50,10 +51,10 @@ Run `npm test` for frontend timezone/date utility tests.
 Start the backend first (see ../RUNNING.md for the Docker Compose stack). Then open http://localhost:5173
 and register, or log in with the seeded demo user `ria@acme.com` / `Password123!`.
 
-## Build for S3 + CloudFront
+## Build for S3 (optionally + CloudFront)
 ```bash
 cd frontend
-# point every VITE_*_SERVICE_URL at the CloudFront domain (same-origin /api/*; see .env.example), then:
+# S3-only: set each VITE_*_SERVICE_URL to the ALB URL. With CloudFront: leave them EMPTY (same-origin /api/*). See .env.example, then:
 npm run build                      # outputs static site to ./build
 aws s3 sync build/ s3://<frontend-bucket>/ --delete   # bucket name = the frontend bucket from the S3 console
 aws cloudfront create-invalidation --distribution-id <id> --paths "/*"   # flush the edge cache

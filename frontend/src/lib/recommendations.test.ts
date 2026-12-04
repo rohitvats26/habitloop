@@ -6,6 +6,8 @@ const habit: Habit = {
   id: 'habit-1',
   name: 'Morning walk',
   frequency: 'CUSTOM',
+  perDay: 1,
+  todayCount: 0,
   schedule: { daysOfWeek: [1, 3, 5], targetTime: '07:00', perWeek: 3 },
   targetPerPeriod: 3,
   active: true,
