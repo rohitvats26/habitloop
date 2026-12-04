@@ -17,7 +17,7 @@ describe('completedHabitIdsForDay', () => {
 
   it('distinguishes scheduled days, rest days, flexible targets and pauses', () => {
     const habit: Habit = {
-      id: '1', name: 'Walk', active: true, frequency: 'CUSTOM',
+      id: '1', name: 'Walk', active: true, frequency: 'CUSTOM', perDay: 1, todayCount: 0,
       schedule: { daysOfWeek: [1, 3, 5] }, targetPerPeriod: 3,
       weeklyProgress: { completed: 0, expected: 0, consistencyPercent: 0 },
       streak: { current: 0, longest: 0 }

@@ -25,13 +25,25 @@ import type {
   WeeklyStat
 } from './types';
 
+/**
+ * Resolve a service base URL.
+ *  - A non-empty VITE_* value always wins (e.g. the CloudFront / ALB URL).
+ *  - Empty/unset in a production build = same-origin relative URLs (`/api/*` is routed by CloudFront -> ALB).
+ *  - Empty/unset in dev/test = the service's local port. (Previously an EMPTY value, such as the one in a
+ *    copied .env, silently produced relative URLs in `vite dev`, where nothing serves /api, so every call 404ed.)
+ */
+function serviceBase(value: string | undefined, devDefault: string): string {
+  if (value && value.trim() !== '') return value.trim().replace(/\/+$/, '');
+  return import.meta.env.PROD ? '' : devDefault;
+}
+
 const BASES = {
-  user: import.meta.env.VITE_USER_SERVICE_URL ?? 'http://localhost:8081',
-  activity: import.meta.env.VITE_ACTIVITY_SERVICE_URL ?? 'http://localhost:8082',
-  challenge: import.meta.env.VITE_CHALLENGE_SERVICE_URL ?? 'http://localhost:8083',
-  integration: import.meta.env.VITE_INTEGRATION_SERVICE_URL ?? 'http://localhost:8084',
-  analytics: import.meta.env.VITE_ANALYTICS_SERVICE_URL ?? 'http://localhost:8085',
-  recommendation: import.meta.env.VITE_RECOMMENDATION_SERVICE_URL ?? 'http://localhost:8086'
+  user: serviceBase(import.meta.env.VITE_USER_SERVICE_URL, 'http://localhost:8081'),
+  activity: serviceBase(import.meta.env.VITE_ACTIVITY_SERVICE_URL, 'http://localhost:8082'),
+  challenge: serviceBase(import.meta.env.VITE_CHALLENGE_SERVICE_URL, 'http://localhost:8083'),
+  integration: serviceBase(import.meta.env.VITE_INTEGRATION_SERVICE_URL, 'http://localhost:8084'),
+  analytics: serviceBase(import.meta.env.VITE_ANALYTICS_SERVICE_URL, 'http://localhost:8085'),
+  recommendation: serviceBase(import.meta.env.VITE_RECOMMENDATION_SERVICE_URL, 'http://localhost:8086')
 } as const;
 
 export class ApiError extends Error {
